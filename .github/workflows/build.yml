@@ -1,0 +1,81 @@
+name: Build EkoHunter NIEMCY DE PL APK
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Weryfikacja i Kompilacja APK NIEMCY (PL)
+        env:
+          VCODE: ${{ github.run_number }}
+        run: |
+          python3.11 -m pip install -q "pip<24.1" "setuptools<70" wheel requests beautifulsoup4 PySocks
+          python3.11 -c '
+          import os, shutil
+          vc = int(os.environ.get("VCODE", "1")) + 10
+          T = {
+            "hunterservice.java": "app/src/main/java/pl/ekookna/hunterde/HunterService.java",
+            "mainactivity.java": "app/src/main/java/pl/ekookna/hunterde/MainActivity.java",
+            "db_docx.py": "app/src/main/python/db_docx.py",
+            "dati_de.py": "app/src/main/python/dati_de.py",
+            "hunter.py": "app/src/main/python/hunter.py",
+          }
+          S = {}
+          for r, ds, fs in os.walk("."):
+            ds[:] = [d for d in ds if d not in (".git",".github","build",".gradle")]
+            for f in fs:
+              k = f.lower()
+              if k in T:
+                t = open(os.path.join(r,f), encoding="utf-8", errors="ignore").read()
+                if k not in S or len(t) > len(S[k]): S[k] = t
+          miss = [k for k in T if k not in S]
+          if miss: raise SystemExit(f"BRAKUJĄCE PLIKI: {miss}")
+          shutil.rmtree("app", ignore_errors=True)
+          py = shutil.which("python3.11") or "python3.11"
+          F = {
+            "settings.gradle": "pluginManagement{repositories{google();mavenCentral();gradlePluginPortal();maven{url \"https://chaquo.com/maven\"}}}\ndependencyResolutionManagement{repositories{google();mavenCentral();maven{url \"https://chaquo.com/maven\"}}}\nrootProject.name=\"EkoHunterDE\"\ninclude \":app\"\n",
+            "build.gradle": "plugins{id \"com.android.application\" version \"8.5.2\" apply false;id \"com.chaquo.python\" version \"17.0.0\" apply false}\n",
+            "app/build.gradle": f"plugins{{id \"com.android.application\";id \"com.chaquo.python\"}}\nandroid{{namespace \"pl.ekookna.hunterde\";compileSdk 34;defaultConfig{{applicationId \"pl.ekookna.hunterde\";minSdk 26;targetSdk 34;versionCode {vc};versionName \"1.{vc}\";ndk{{abiFilters \"arm64-v8a\",\"armeabi-v7a\"}}}};compileOptions{{sourceCompatibility JavaVersion.VERSION_17;targetCompatibility JavaVersion.VERSION_17}};lint{{abortOnError false}}}}\nchaquopy{{defaultConfig{{version=\"3.11\";buildPython(\"{py}\");pip{{install(\"requests\");install(\"beautifulsoup4\");install(\"PySocks\")}}}}}}\n",
+            "app/src/main/AndroidManifest.xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?><manifest xmlns:android=\"http://schemas.android.com/apk/res/android\"><uses-permission android:name=\"android.permission.INTERNET\"/><uses-permission android:name=\"android.permission.ACCESS_NETWORK_STATE\"/><uses-permission android:name=\"android.permission.WAKE_LOCK\"/><uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\"/><uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_DATA_SYNC\"/><uses-permission android:name=\"android.permission.POST_NOTIFICATIONS\"/><uses-permission android:name=\"android.permission.WRITE_EXTERNAL_STORAGE\" android:maxSdkVersion=\"28\"/><application android:allowBackup=\"true\" android:icon=\"@drawable/ic_launcher\" android:label=\"EkoHunter DE\" android:usesCleartextTraffic=\"true\" android:theme=\"@android:style/Theme.DeviceDefault.NoActionBar\"><activity android:name=\".MainActivity\" android:exported=\"true\" android:configChanges=\"orientation|screenSize|keyboardHidden\"><intent-filter><action android:name=\"android.intent.action.MAIN\"/><category android:name=\"android.intent.category.LAUNCHER\"/></intent-filter></activity><service android:name=\".HunterService\" android:exported=\"false\" android:foregroundServiceType=\"dataSync\"/></application></manifest>",
+            "app/src/main/res/drawable/ic_launcher.xml": "<?xml version=\"1.0\" encoding=\"utf-8\"?><vector xmlns:android=\"http://schemas.android.com/apk/res/android\" android:width=\"108dp\" android:height=\"108dp\" android:viewportWidth=\"108\" android:viewportHeight=\"108\"><path android:fillColor=\"#111827\" android:pathData=\"M0,0h108v108h-108z\"/><path android:fillColor=\"#000000\" android:pathData=\"M18,22h72v21h-72z\"/><path android:fillColor=\"#DC2626\" android:pathData=\"M18,43h72v22h-72z\"/><path android:fillColor=\"#FBBF24\" android:pathData=\"M18,65h72v21h-72z\"/></vector>",
+          }
+          for k, dst in T.items(): F[dst] = S[k]
+          for p, c in F.items():
+            if os.path.dirname(p): os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "w", encoding="utf-8").write(c)
+          '
+          mkdir -p /tmp/ekotest_de
+          python3.11 -m py_compile app/src/main/python/*.py
+          PYTHONPATH=app/src/main/python python3.11 -c "import hunter; hunter.init_engine('/tmp/ekotest_de'); assert hunter.EkoEngine.de_ust_ok('122265872'); assert len(hunter.ENGINE._zone(1)) >= 100; print('TEST NIEMCY OK:', len(hunter.ENGINE._zone(1)))"
+          export ANDROID_HOME=${ANDROID_HOME:-/usr/local/lib/android/sdk}
+          printf "org.gradle.jvmargs=-Xmx4096m\n" > gradle.properties
+          printf "sdk.dir=%s\n" "$ANDROID_HOME" > local.properties
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null 2>&1 || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-34" "build-tools;34.0.0" >/dev/null 2>&1 || true
+          gradle assembleDebug --no-daemon --no-configuration-cache
+          cp app/build/outputs/apk/debug/app-debug.apk EkoHunter-Niemcy-DE-PL.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: EkoHunter-Niemcy-DE-PL-APK
+          path: EkoHunter-Niemcy-DE-PL.apk
+      - name: Pubblica Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${GITHUB_RUN_NUMBER}"
+          gh release create "$TAG" EkoHunter-Niemcy-DE-PL.apk --title "EkoHunter Niemcy DE (PL) $TAG" --notes "Pobierz EkoHunter-Niemcy-DE-PL.apk poniżej." || gh release upload "$TAG" EkoHunter-Niemcy-DE-PL.apk --clobber
